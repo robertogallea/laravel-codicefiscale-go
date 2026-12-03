@@ -1,0 +1,3 @@
+# The attributability failure is named `birth_place_not_attributable`, in all three packages
+
+PHP 3.x named this validation failure `birth_place_not_valid_on_date`. The name predates PHP ADR-0011 (here ADR-0003): a code fails only when every one of its eras ended before the birth date, and the glossary marks "valid on the birth date" as a term to avoid. The Rust port uses `birth_place_not_attributable` from its first release. PHP adopted the same name and accepts the old key as a deprecated alias until 4.0. The Go port uses `birth_place_not_attributable` from its first release too, as the value of a `ValidationError` constant, and has no alias. The golden corpus uses the new name.

@@ -1,0 +1,9 @@
+go 1.27
+
+use (
+	.
+	./codicefiscale
+	./codicefiscale/internal/sqltest
+)
+
+replace github.com/robertogallea/laravel-codicefiscale-go/codicefiscale v0.1.0 => ./codicefiscale

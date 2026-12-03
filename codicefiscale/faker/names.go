@@ -1,0 +1,17 @@
+package faker
+
+var maleFirstNames = []string{
+	"MARCO", "LUCA", "GIOVANNI", "ANDREA", "FRANCESCO", "ALESSANDRO", "MATTEO", "LORENZO",
+	"DAVIDE", "SIMONE", "STEFANO", "PAOLO", "ROBERTO", "GIUSEPPE", "ANTONIO", "RICCARDO",
+}
+
+var femaleFirstNames = []string{
+	"MARIA", "ANNA", "GIULIA", "FRANCESCA", "SARA", "LAURA", "CHIARA", "ELENA",
+	"MARTINA", "VALENTINA", "ALESSIA", "ELISA", "PAOLA", "SILVIA", "GIORGIA", "ROBERTA",
+}
+
+var lastNames = []string{
+	"ROSSI", "RUSSO", "FERRARI", "ESPOSITO", "BIANCHI", "ROMANO", "COLOMBO", "RICCI",
+	"MARINO", "GRECO", "BRUNO", "GALLO", "CONTI", "DE LUCA", "MANCINI", "COSTA",
+	"GIORDANO", "RIZZO", "LOMBARDI", "MORETTI",
+}
