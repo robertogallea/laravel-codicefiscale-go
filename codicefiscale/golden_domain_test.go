@@ -231,11 +231,145 @@ func TestGoldenNameSearch(t *testing.T) {
 	}
 }
 
+// parserOptionsFor are the options a parsing or validation case ran with: the
+// default resolver at the case's reference date and maximum age.
+func parserOptionsFor(t *testing.T, referenceDate string, maxAge int) []codicefiscale.ParserOption {
+	t.Helper()
+	return []codicefiscale.ParserOption{
+		codicefiscale.WithReferenceDate(mustDate(t, referenceDate)),
+		codicefiscale.WithMaxAge(maxAge),
+	}
+}
+
+func TestGoldenParsing(t *testing.T) {
+	type tc struct {
+		Input              string        `json:"input"`
+		ReferenceDate      string        `json:"reference_date"`
+		MaxAge             int           `json:"max_age"`
+		SurnameCode        string        `json:"surname_code"`
+		NameCode           string        `json:"name_code"`
+		Gender             string        `json:"gender"`
+		BirthMonth         int           `json:"birth_month"`
+		BirthDay           int           `json:"birth_day"`
+		BirthPlaceCode     string        `json:"birth_place_code"`
+		IsOmocodia         bool          `json:"is_omocodia"`
+		PossibleBirthYears [2]int        `json:"possible_birth_years"`
+		BirthDate          *string       `json:"birth_date"`
+		BirthYear          *int          `json:"birth_year"`
+		BirthPlace         *corpusRecord `json:"birth_place"`
+	}
+	repo := loadFixtureDataset(t).Repository()
+	cases := domainSection[tc](t, "parsing")
+	if len(cases) != 78 {
+		t.Fatalf("corpus has %d parsing cases, want 78", len(cases))
+	}
+	for _, c := range cases {
+		label := c.Input + " (reference date " + c.ReferenceDate + ")"
+		cf, err := codicefiscale.Parse(c.Input)
+		if err != nil {
+			t.Errorf("%s: %v", label, err)
+			continue
+		}
+		parser, err := codicefiscale.NewParser(repo, parserOptionsFor(t, c.ReferenceDate, c.MaxAge)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := parser.Parse(cf)
+		check := func(what string, got, want any) {
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s, %s: %v, want %v", what, label, got, want)
+			}
+		}
+		check("surname code", p.SurnameCode(), c.SurnameCode)
+		check("name code", p.NameCode(), c.NameCode)
+		check("gender", p.Gender().String(), c.Gender)
+		check("month", int(p.BirthMonth()), c.BirthMonth)
+		check("day", p.BirthDay(), c.BirthDay)
+		check("birthplace code", p.BirthPlaceCode().String(), c.BirthPlaceCode)
+		check("omocodia", p.IsOmocodia(), c.IsOmocodia)
+		check("possible years", p.PossibleBirthYears(), c.PossibleBirthYears)
+		var date *string
+		if d, ok := p.BirthDate(); ok {
+			s := d.String()
+			date = &s
+		}
+		check("birth date", date, c.BirthDate)
+		var year *int
+		if y, ok := p.BirthYear(); ok {
+			year = &y
+		}
+		check("birth year", year, c.BirthYear)
+		var place *corpusRecord
+		if bp, ok := p.BirthPlace(); ok {
+			r := recordOf(bp)
+			place = &r
+		}
+		check("birthplace", place, c.BirthPlace)
+	}
+}
+
+func TestGoldenValidation(t *testing.T) {
+	type tc struct {
+		Input         string   `json:"input"`
+		ReferenceDate string   `json:"reference_date"`
+		MaxAge        int      `json:"max_age"`
+		Valid         bool     `json:"valid"`
+		Errors        []string `json:"errors"`
+	}
+	var header struct {
+		Names []string `json:"validation_error_names"`
+	}
+	raw, err := os.ReadFile(testdataPath(t, "golden", "domain.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Header json.RawMessage `json:"header"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(doc.Header, &header); err != nil {
+		t.Fatal(err)
+	}
+	wantNames := []string{
+		string(codicefiscale.InvalidFormat), string(codicefiscale.InvalidChecksum), string(codicefiscale.InvalidDate),
+		string(codicefiscale.UnknownBirthPlace), string(codicefiscale.BirthPlaceNotAttributable),
+	}
+	if !slices.Equal(header.Names, wantNames) {
+		t.Errorf("error names = %v, corpus has %v", wantNames, header.Names)
+	}
+
+	repo := loadFixtureDataset(t).Repository()
+	cases := domainSection[tc](t, "validation")
+	if len(cases) != 42 {
+		t.Fatalf("corpus has %d validation cases, want 42", len(cases))
+	}
+	for _, c := range cases {
+		label := c.Input + " (reference date " + c.ReferenceDate + ")"
+		v, err := codicefiscale.NewValidator(repo, parserOptionsFor(t, c.ReferenceDate, c.MaxAge)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := v.Validate(c.Input)
+		got := []string{}
+		for _, e := range res.Errors() {
+			got = append(got, string(e))
+		}
+		if !slices.Equal(got, c.Errors) {
+			t.Errorf("errors, %s: %v, want %v", label, got, c.Errors)
+		}
+		if res.IsValid() != c.Valid {
+			t.Errorf("valid, %s: %v, want %v", label, res.IsValid(), c.Valid)
+		}
+	}
+}
+
 // Guards against the corpus growing a section no harness runs. The sections
 // listed as pending belong to later tickets.
 func TestEveryDomainGoldenSectionIsAccountedFor(t *testing.T) {
-	run := []string{"dataset", "birthplaces", "name_search"}
-	pending := []string{"parsing", "validation", "generation", "matching"}
+	run := []string{"dataset", "birthplaces", "name_search", "parsing", "validation"}
+	pending := []string{"generation", "matching"}
 	for name := range loadDomainCorpus(t).Sections {
 		if !slices.Contains(run, name) && !slices.Contains(pending, name) {
 			t.Errorf("section %q has no test", name)
