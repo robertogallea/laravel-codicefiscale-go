@@ -6,9 +6,15 @@
 //	Packages: []laravel.Package{laravelcf.New()},
 //
 // It reads its settings from the environment (CODICEFISCALE_DATASET_PATH,
-// CODICEFISCALE_MAX_AGE, CODICEFISCALE_LOCALE), loads the birthplace dataset
-// once at boot, and offers the validation rule [CodiceFiscale]. It has no
-// migrations and opens no database connection.
+// CODICEFISCALE_MAX_AGE, CODICEFISCALE_LOCALE, CODICEFISCALE_RELOAD_INTERVAL,
+// CODICEFISCALE_RETRY_DELAY_MS and the CODICEFISCALE_SOURCE_* URLs), loads the
+// birthplace dataset at boot, and offers the validation rule [CodiceFiscale].
+// It has no migrations and opens no database connection.
+//
+// The command codice-fiscale:update-places downloads the sources and rebuilds
+// the dataset; the package never schedules it. A tick ([ReloadTick]) notices
+// a replaced dataset file and swaps in a freshly loaded repository, so a
+// running server picks up new data without a restart.
 //
 // Without a dataset file the application still boots and logs a warning, and
 // every codice fiscale then fails with unknown_birth_place, as in the PHP
@@ -21,8 +27,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -59,6 +67,40 @@ func parseMaxAge(value string) (int, error) {
 	return n, nil
 }
 
+func parseMillis(value string) (time.Duration, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 0 {
+		return 0, errors.New("isn't a whole number of milliseconds")
+	}
+	return time.Duration(n) * time.Millisecond, nil
+}
+
+func parseSeconds(value string) (time.Duration, error) {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || n < 0 {
+		return 0, errors.New("isn't a whole number of seconds")
+	}
+	return time.Duration(n) * time.Second, nil
+}
+
+// Sources are the URLs codice-fiscale:update-places downloads from. The
+// defaults are the PHP package's.
+type Sources struct {
+	// Municipalities is ANPR's comuni archive CSV.
+	// CODICEFISCALE_SOURCE_MUNICIPALITIES sets it.
+	Municipalities string
+	// SuppressedMunicipalities is ISTAT's suppressed-comuni report (Situas
+	// report 128), fetched page by page.
+	// CODICEFISCALE_SOURCE_SUPPRESSED_MUNICIPALITIES sets it.
+	SuppressedMunicipalities string
+	// Countries is MAECI's stati-esteri table (XLSX).
+	// CODICEFISCALE_SOURCE_COUNTRIES sets it.
+	Countries string
+	// HistoricalCountries is ISTAT's historical foreign-countries report
+	// (469). CODICEFISCALE_SOURCE_HISTORICAL_COUNTRIES sets it.
+	HistoricalCountries string
+}
+
 // Config is the package's settings: the environment's values, then changed by
 // the [Option]s given to [New].
 type Config struct {
@@ -76,6 +118,17 @@ type Config struct {
 	// Messages replaces built-in message templates, by key, in every locale.
 	// A template may use :attribute. It is empty unless set in code.
 	Messages map[MessageKey]string
+	// Sources are the URLs the update command downloads from.
+	Sources Sources
+	// RetryDelay is how long the update command waits before it retries a
+	// failed download; it makes three attempts in all.
+	// CODICEFISCALE_RETRY_DELAY_MS sets it, in milliseconds; it defaults to
+	// 2000, as in PHP.
+	RetryDelay time.Duration
+	// ReloadInterval is how often a running server or worker checks whether
+	// the dataset file was replaced. CODICEFISCALE_RELOAD_INTERVAL sets it, in
+	// seconds; it defaults to 10, and 0 turns the check off.
+	ReloadInterval time.Duration
 }
 
 // An Option changes the settings the package read from the environment.
@@ -112,6 +165,11 @@ type Package struct {
 
 	cfg  Config
 	repo atomic.Pointer[codicefiscale.InMemoryBirthPlaceRepository]
+
+	// seen is the stamp of the dataset file as it was when the served data was
+	// loaded; seenMu guards it, never a lookup.
+	seenMu sync.Mutex
+	seen   os.FileInfo
 }
 
 // New returns the package to list in laravel.Options.Packages. Each option
@@ -140,6 +198,14 @@ func (p *Package) Register(app *laravel.Registrar) error {
 		DatasetPath: env.String("CODICEFISCALE_DATASET_PATH", app.Config().App.StoragePath("app", "codicefiscale", "places.json")),
 		MaxAge:      env.Value("CODICEFISCALE_MAX_AGE", codicefiscale.DefaultMaxAge, parseMaxAge),
 		Locale:      env.Value("CODICEFISCALE_LOCALE", English, parseLocale),
+		Sources: Sources{
+			Municipalities:           env.String("CODICEFISCALE_SOURCE_MUNICIPALITIES", "https://www.anagrafenazionale.interno.it/wp-content/uploads/ANPR_archivio_comuni.csv"),
+			SuppressedMunicipalities: env.String("CODICEFISCALE_SOURCE_SUPPRESSED_MUNICIPALITIES", "https://situas.istat.it/ShibO2Module/api/Report/Spool/1861-03-17/128"),
+			Countries:                env.String("CODICEFISCALE_SOURCE_COUNTRIES", "https://www.anagrafenazionale.interno.it/wp-content/uploads/tabella_2_statiesteri.xlsx"),
+			HistoricalCountries:      env.String("CODICEFISCALE_SOURCE_HISTORICAL_COUNTRIES", "https://situas-servizi.istat.it/publish/reportspooljson?pfun=469&pdata=01/01/1990"),
+		},
+		RetryDelay:     env.Value("CODICEFISCALE_RETRY_DELAY_MS", 2*time.Second, parseMillis),
+		ReloadInterval: env.Value("CODICEFISCALE_RELOAD_INTERVAL", 10*time.Second, parseSeconds),
 	}
 	for _, change := range p.options {
 		change(&cfg)
@@ -149,6 +215,9 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	}
 	p.cfg = cfg
 
+	// Stat before loading, so a replacement that lands during the load is
+	// noticed by the next reload check.
+	p.seen = stampOf(cfg.DatasetPath)
 	dataset, err := codicefiscale.LoadDataset(cfg.DatasetPath)
 	switch {
 	case err == nil:
@@ -161,6 +230,10 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	}
 
 	app.Services(p)
+	app.Commands(&UpdatePlaces{})
+	if cfg.ReloadInterval > 0 {
+		app.Ticks(laravel.Tick{Name: ReloadTick, Every: cfg.ReloadInterval, Run: p.reloadIfChanged})
+	}
 	return nil
 }
 
