@@ -177,3 +177,36 @@ func TestLenientJSON(t *testing.T) {
 		t.Fatal("an invalid string must be rejected")
 	}
 }
+
+func TestMarshalRefusesDatesOutsideFourDigitYears(t *testing.T) {
+	for _, d := range []cf.Date{
+		{Year: 10000, Month: 1, Day: 1},
+		{Year: -1, Month: 1, Day: 1},
+	} {
+		if data, err := json.Marshal(d); err == nil {
+			t.Errorf("%+v was encoded as %s", d, data)
+		}
+	}
+	if data, err := json.Marshal(cf.Date{Year: 9999, Month: 12, Day: 31}); err != nil || string(data) != `"9999-12-31"` {
+		t.Errorf("9999-12-31: got %s, %v", data, err)
+	}
+}
+
+func TestBirthPlaceRecordsRefuseToMarshalWhenZero(t *testing.T) {
+	for name, v := range map[string]json.Marshaler{
+		"DomesticBirthPlace": cf.DomesticBirthPlace{},
+		"ForeignBirthPlace":  cf.ForeignBirthPlace{},
+	} {
+		if _, err := v.MarshalJSON(); !errors.Is(err, cf.ErrZeroValue) {
+			t.Errorf("%s: got %v, want ErrZeroValue", name, err)
+		}
+	}
+}
+
+func TestBirthPlaceJSONTypeTagMustMatchTheTarget(t *testing.T) {
+	foreign := `{"type":"foreign","code":"Z110","name":"X","province":"RM","valid_from":"1900-01-01"}`
+	var d cf.DomesticBirthPlace
+	if err := json.Unmarshal([]byte(foreign), &d); err == nil {
+		t.Error("a foreign record decoded into a DomesticBirthPlace")
+	}
+}
