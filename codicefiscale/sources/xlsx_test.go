@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"io"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -128,5 +130,156 @@ func TestXLSXMissingColumnFails(t *testing.T) {
 	var se *sources.SourceError
 	if _, err := sources.ParseMAECIStatiEsteri(x); !errors.As(err, &se) || !strings.Contains(se.Reason, "DATAINIZIOVALIDITA") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+const maeciRowCells = `<c t="inlineStr"><is><t>DENOMINAZIONE</t></is></c><c t="inlineStr"><is><t>DATAINIZIOVALIDITA</t></is></c><c t="inlineStr"><is><t>DATAFINEVALIDITA</t></is></c><c t="inlineStr"><is><t>CODISO3166_1_ALPHA3</t></is></c><c t="inlineStr"><is><t>CODAT</t></is></c>`
+
+func parseSheetXML(t *testing.T, sheetXML string) ([]string, error) {
+	t.Helper()
+	places, err := sources.ParseMAECIStatiEsteri(buildXLSX(t, sheetXML, "", nil))
+	var out []string
+	for _, p := range places {
+		out = append(out, describe(p))
+	}
+	return out, err
+}
+
+func TestXLSXCellsAndRowsWithoutReferencesFollowOnFromThePreviousOne(t *testing.T) {
+	sheet := `<row>` + maeciRowCells + `</row>` +
+		`<row><c t="inlineStr"><is><t>Albania</t></is></c><c t="inlineStr"><is><t>01/01/1900</t></is></c><c t="inlineStr"><is><t>31/12/9999</t></is></c><c t="inlineStr"><is><t>ALB</t></is></c><c t="inlineStr"><is><t>Z100</t></is></c></row>`
+	got, err := parseSheetXML(t, sheet)
+	if err != nil || len(got) != 1 || got[0] != "Z100|Albania|1900-01-01|open" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestXLSXGridStartsAtTheFirstOccupiedRowAndColumn(t *testing.T) {
+	// Header at C3:G3, data in row 4, with empty cells above and to the left.
+	cells := func(r int, texts ...string) string {
+		var sb strings.Builder
+		for i, s := range texts {
+			sb.WriteString(`<c r="` + string(rune('C'+i)) + strconv.Itoa(r) + `" t="inlineStr"><is><t>` + s + `</t></is></c>`)
+		}
+		return sb.String()
+	}
+	sheet := `<row r="1"><c r="A1" t="str"/><c r="B1"><v></v></c><c r="C1" t="s"><v></v></c><c r="D1" t="inlineStr"><is></is></c></row>` +
+		`<row r="3">` + cells(3, "DENOMINAZIONE", "DATAINIZIOVALIDITA", "DATAFINEVALIDITA", "CODISO3166_1_ALPHA3", "CODAT") + `</row>` +
+		`<row r="4">` + cells(4, "Albania", "01/01/1900", "31/12/9999", "ALB", "Z100") + `</row>`
+	got, err := parseSheetXML(t, sheet)
+	if err != nil || len(got) != 1 || got[0] != "Z100|Albania|1900-01-01|open" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestXLSXUntypedNonNumericValueIsKeptAsText(t *testing.T) {
+	rows := `<row r="2"><c r="A2"><v>Albania</v></c><c r="B2" t="inlineStr"><is><t>01/01/1900</t></is></c><c r="C2" t="inlineStr"><is><t>31/12/9999</t></is></c><c r="D2" t="inlineStr"><is><t>ALB</t></is></c><c r="E2" t="inlineStr"><is><t>Z100</t></is></c></row>`
+	got, err := parseMAECI(t, rows, "")
+	if err != nil || len(got) != 1 || got[0] != "Z100|Albania" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+func TestXLSXSharedStringIndexPastTheEndFails(t *testing.T) {
+	rows := `<row r="2"><c r="A2" t="s"><v>1</v></c></row>`
+	_, err := parseMAECI(t, rows, `<si><t>only</t></si>`)
+	var se *sources.SourceError
+	if !errors.As(err, &se) || !strings.Contains(err.Error(), "A2") {
+		t.Fatalf("err = %v, want a SourceError naming A2", err)
+	}
+}
+
+func TestXLSXUnknownTypeNamesAReferencelessCellByItsPosition(t *testing.T) {
+	// The 27th cell of the second row: AA2.
+	sheet := `<row r="1"><c t="inlineStr"><is><t>x</t></is></c></row><row>` + strings.Repeat(`<c/>`, 26) + `<c t="b"><v>1</v></c></row>`
+	_, err := parseSheetXML(t, sheet)
+	if err == nil || !strings.Contains(err.Error(), "AA2") {
+		t.Fatalf("err = %v, want it to name AA2", err)
+	}
+}
+
+func TestXLSXReadsColumnsPastZ(t *testing.T) {
+	// DENOMINAZIONE sits in AA, with a junk cell in Z written after it.
+	h := func(r, col string, text string) string {
+		return `<c r="` + col + r + `" t="inlineStr"><is><t>` + text + `</t></is></c>`
+	}
+	row := func(r string, name, from, to, iso, code string) string {
+		return `<row r="` + r + `">` + h(r, "B", from) + h(r, "C", to) + h(r, "D", iso) + h(r, "E", code) + h(r, "AA", name) + h(r, "Z", "junk") + `</row>`
+	}
+	sheet := row("1", "DENOMINAZIONE", "DATAINIZIOVALIDITA", "DATAFINEVALIDITA", "CODISO3166_1_ALPHA3", "CODAT") +
+		row("2", "Albania", "01/01/1900", "31/12/9999", "ALB", "Z100")
+	got, err := parseSheetXML(t, sheet)
+	if err != nil || len(got) != 1 || got[0] != "Z100|Albania|1900-01-01|open" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+}
+
+// rewriteZip rebuilds a workbook with each entry's name and content passed
+// through f.
+func rewriteZip(t *testing.T, data []byte, f func(name, content string) (string, string)) []byte {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, zf := range zr.File {
+		rc, err := zf.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		name, content := f(zf.Name, string(b))
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = w.Write([]byte(content))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func albaniaWorkbook(t *testing.T) []byte {
+	row := `<row r="2"><c r="A2" t="inlineStr"><is><t>Albania</t></is></c><c r="B2" t="inlineStr"><is><t>01/01/1900</t></is></c><c r="C2" t="inlineStr"><is><t>31/12/9999</t></is></c><c r="D2" t="inlineStr"><is><t>ALB</t></is></c><c r="E2" t="inlineStr"><is><t>Z100</t></is></c></row>`
+	return buildXLSX(t, maeciHeader+row, "", nil)
+}
+
+func TestXLSXReadsArchiveEntriesNamedWithALeadingSlash(t *testing.T) {
+	x := rewriteZip(t, albaniaWorkbook(t), func(name, content string) (string, string) { return "/" + name, content })
+	places, err := sources.ParseMAECIStatiEsteri(x)
+	if err != nil || len(places) != 1 {
+		t.Fatalf("places = %v, err = %v", places, err)
+	}
+}
+
+func TestXLSXResolvesAbsoluteRelationshipTargetsFromTheArchiveRoot(t *testing.T) {
+	x := rewriteZip(t, albaniaWorkbook(t), func(name, content string) (string, string) {
+		return name, strings.Replace(content, `Target="worksheets/data.xml"`, `Target="/xl/worksheets/data.xml"`, 1)
+	})
+	places, err := sources.ParseMAECIStatiEsteri(x)
+	if err != nil || len(places) != 1 {
+		t.Fatalf("places = %v, err = %v", places, err)
+	}
+}
+
+func TestXLSXRejectsASignedDatePart(t *testing.T) {
+	rows := `<row r="2"><c r="A2" t="inlineStr"><is><t>Albania</t></is></c><c r="B2" t="inlineStr"><is><t>+1/01/1900</t></is></c><c r="C2" t="inlineStr"><is><t>31/12/9999</t></is></c><c r="D2" t="inlineStr"><is><t>ALB</t></is></c><c r="E2" t="inlineStr"><is><t>Z100</t></is></c></row>`
+	_, err := parseMAECI(t, rows, "")
+	var se *sources.SourceError
+	if !errors.As(err, &se) {
+		t.Fatalf("err = %v, want a SourceError", err)
+	}
+}
+
+func TestXLSXSharedStringsIgnorePhoneticRuns(t *testing.T) {
+	rows := `<row r="2"><c r="A2" t="s"><v>0</v></c><c r="B2" t="inlineStr"><is><t>01/01/1900</t></is></c><c r="C2" t="inlineStr"><is><t>31/12/9999</t></is></c><c r="D2" t="inlineStr"><is><t>ALB</t></is></c><c r="E2" t="inlineStr"><is><t>Z100</t></is></c></row>`
+	got, err := parseMAECI(t, rows, `<si><r><t>Alba</t></r><r><t>nia</t></r><rPh sb="0" eb="1"><t>ignored</t></rPh></si>`)
+	if err != nil || len(got) != 1 || got[0] != "Z100|Albania" {
+		t.Fatalf("got %v, %v", got, err)
 	}
 }
