@@ -63,6 +63,21 @@ func TestInstallSkillRefusesASecondRunAndForceOverwrites(t *testing.T) {
 	}
 }
 
+func TestInstallSkillForceReplacesALongerFileEntirely(t *testing.T) {
+	app, base := skillApp(t)
+	target := filepath.Join(base, ".agents", "skills", "using-laravel-codicefiscale", "SKILL.md")
+	app.Command("codice-fiscale:install-skill").AssertSuccessful()
+
+	longer := laravelcf.Skill + "\nleftover edits that must not survive --force\n"
+	if err := os.WriteFile(target, []byte(longer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app.Command("codice-fiscale:install-skill --force").AssertSuccessful()
+	if got, _ := os.ReadFile(target); string(got) != laravelcf.Skill {
+		t.Errorf("--force left the tail of the old file: %d bytes, want %d", len(got), len(laravelcf.Skill))
+	}
+}
+
 func TestInstallSkillPathNamesAnotherSkillsFolder(t *testing.T) {
 	app, base := skillApp(t)
 
