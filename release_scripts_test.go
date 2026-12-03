@@ -145,6 +145,9 @@ func TestGoworkOffFailsOnTagPushWhileCoreIsUnpublished(t *testing.T) {
 	if !strings.Contains(r.out, "::error::") || !strings.Contains(r.out, "codicefiscale@v0.1.0") {
 		t.Errorf("error does not name the missing core version:\n%s", r.out)
 	}
+	if strings.Contains(r.out, "skipping") {
+		t.Errorf("a failing gate says it is skipping:\n%s", r.out)
+	}
 	if r.ran("build") || r.ran("test") {
 		t.Errorf("ran build or tests despite the missing core: %q", r.calls)
 	}

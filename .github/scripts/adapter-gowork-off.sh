@@ -19,12 +19,12 @@ if [ -z "$version" ]; then
 fi
 
 if ! go list -m "${core}@${version}" >/dev/null 2>&1; then
-  msg="${core}@${version} is not on the module proxy yet; skipping the GOWORK=off check. Tag codicefiscale/${version}, wait for the proxy, then re-run."
+  missing="${core}@${version} is not on the module proxy yet"
   if [ "${REQUIRE_PUBLISHED_CORE:-0}" = 1 ]; then
-    echo "::error::${msg}" >&2
+    echo "::error::${missing}, so the adapter cannot be tagged. Tag codicefiscale/${version}, wait for the proxy, then re-run." >&2
     exit 1
   fi
-  echo "::notice::${msg}"
+  echo "::notice::${missing}; skipping the GOWORK=off check. Tag codicefiscale/${version}, wait for the proxy, then re-run."
   exit 0
 fi
 
