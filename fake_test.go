@@ -56,3 +56,25 @@ func TestFakeCodiceFiscaleReadsTheFakersClockForItsReferenceDate(t *testing.T) {
 }
 
 func knownBirthPlaces() []codicefiscale.BirthPlace { return faker.KnownBirthPlaces() }
+
+func TestFakeCodiceFiscaleOnPinsTheReferenceDate(t *testing.T) {
+	// The same seed seen from two different reference dates draws birth dates
+	// from two different ranges, so the codes differ somewhere, whatever the
+	// clock says today.
+	early := date.Date{Year: 2005, Month: 6, Day: 15}
+	late := date.Date{Year: 2026, Month: 12, Day: 3}
+	differs := false
+	for seed := uint64(1); seed <= 40; seed++ {
+		a := laravelcf.FakeCodiceFiscaleOn(&factory.Faker{Seed: seed}, early)
+		b := laravelcf.FakeCodiceFiscaleOn(&factory.Faker{Seed: seed}, late)
+		if a != b {
+			differs = true
+		}
+		if a != laravelcf.FakeCodiceFiscaleOn(&factory.Faker{Seed: seed}, early) {
+			t.Fatalf("seed %d is not reproducible for a fixed reference date", seed)
+		}
+	}
+	if !differs {
+		t.Errorf("the reference date has no effect on the fake codici fiscali")
+	}
+}
