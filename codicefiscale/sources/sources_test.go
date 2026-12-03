@@ -86,3 +86,11 @@ func TestRetiredListSize(t *testing.T) {
 		t.Fatalf("domestic %d, foreign %d; want 70 and 45", domestic, foreign)
 	}
 }
+
+func TestANPRSkipsAByteOrderMark(t *testing.T) {
+	csv := "\xef\xbb\xbfDATAISTITUZIONE,DATACESSAZIONE,CODISTAT,CODCATASTALE,DENOMINAZIONE_IT,SIGLAPROVINCIA\n1861-03-17,9999-12-31,058091,H501,Roma,RM\n"
+	places, err := sources.ParseANPRComuni([]byte(csv))
+	if err != nil || len(places) != 1 {
+		t.Fatalf("places = %v, err = %v", places, err)
+	}
+}
