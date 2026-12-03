@@ -59,19 +59,48 @@ func (r Rule) Validate(ctx context.Context, field validation.Field) error {
 		return nil
 	}
 
-	locale := p.cfg.Locale
-	if r.locale != "" {
-		locale = r.locale
-	}
 	var messages []string
 	for _, key := range keys {
-		message, ok := p.cfg.Messages[key]
-		if !ok {
-			message = key.Template(locale)
-		}
+		message := render(field, p.messageTemplate(key, r.locale), nil)
 		if len(messages) == 0 || messages[len(messages)-1] != message {
 			messages = append(messages, message)
 		}
 	}
 	return field.Fail(strings.Join(messages, " "))
+}
+
+// messageTemplate returns the template for key: the override if there is one,
+// else the built-in text in locale, or in the configured locale when locale
+// is empty.
+func (p *Package) messageTemplate(key MessageKey, locale Locale) string {
+	if message, ok := p.cfg.Messages[key]; ok {
+		return message
+	}
+	if locale == "" {
+		locale = p.cfg.Locale
+	}
+	return key.Template(locale)
+}
+
+// render fills in :attribute (and its :Attribute and :ATTRIBUTE forms) and
+// the extra placeholders, as the framework does after a rule returns. Rules
+// render their own messages so that they compare the text a user sees, as the
+// Rust adapter does; the framework then finds nothing left to replace.
+func render(field validation.Field, template string, extra map[string]string) string {
+	label := field.Label()
+	pairs := make([]string, 0, 2*(3+len(extra)))
+	pairs = append(pairs, ":ATTRIBUTE", strings.ToUpper(label), ":Attribute", upperFirst(label), ":attribute", label)
+	for name, value := range extra {
+		pairs = append(pairs, ":"+name, value)
+	}
+	return strings.NewReplacer(pairs...).Replace(template)
+}
+
+func upperFirst(text string) string {
+	for i := range text {
+		if i > 0 {
+			return strings.ToUpper(text[:i]) + text[i:]
+		}
+	}
+	return strings.ToUpper(text)
 }

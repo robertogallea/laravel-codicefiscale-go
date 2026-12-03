@@ -170,3 +170,19 @@ func TestTheReferenceDateIsTheFrameworksClock(t *testing.T) {
 		t.Errorf("with a maximum age of 90: got %q", got)
 	}
 }
+
+// Rust compares the rendered messages, so two different templates that render
+// to the same text collapse into one.
+func TestMessagesThatRenderIdenticallyCollapse(t *testing.T) {
+	app := newApp(t, laravelcf.New(laravelcf.WithMessages(map[laravelcf.MessageKey]string{
+		laravelcf.MessageInvalidChecksum:   "Not valid: :attribute.",
+		laravelcf.MessageInvalidDate:       "Not valid: codice fiscale.",
+		laravelcf.MessageUnknownBirthPlace: "Unknown :attribute.",
+	})))
+
+	got := messagesFor(t, app, laravelcf.CodiceFiscale(), "RSSMRA95D31F205A")
+
+	if want := "Not valid: codice fiscale. Unknown codice fiscale."; !slices.Equal(got, []string{want}) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
