@@ -9,7 +9,8 @@ import (
 )
 
 // FakeCodiceFiscale returns a random, structurally valid codice fiscale for a
-// factory or a seeder, as seen from today's date on the faker's clock.
+// factory or a seeder, as seen from today's date on the faker's clock. It
+// panics, like [FakeCodiceFiscaleOn], when that date is before 1889-08-12.
 //
 // It draws only from the public methods of f (Pick, FirstName, LastName and
 // DateBetween), so a seeded Faker, such as the one laraveltest seeds from the
@@ -30,11 +31,36 @@ func FakeCodiceFiscale(f *factory.Faker) string {
 // FakeCodiceFiscaleOn is like [FakeCodiceFiscale] with the reference date
 // given: birth dates fall in the 100 years up to reference (and never before
 // the birthplace's current era), so the same seed and the same date give the
-// same code on any day.
+// same code on any day. The birthplace is drawn only among those of
+// [faker.KnownBirthPlaces] already valid on reference, in their original order,
+// so for a reference from 1999-04-17 on a seed gives the same code as before
+// that filter.
+//
+// FakeCodiceFiscaleOn panics when reference is before 1889-08-12, the date the
+// earliest known birthplace (Torino) is valid from.
 func FakeCodiceFiscaleOn(f *factory.Faker, reference date.Date) string {
-	place := f.Pick(faker.KnownBirthPlaces()...)
+	ref := codicefiscale.Date(reference)
+	var places []codicefiscale.BirthPlace
+	var earliest codicefiscale.Date
+	for i, p := range faker.KnownBirthPlaces() {
+		if i == 0 || p.ValidFrom().Before(earliest) {
+			earliest = p.ValidFrom()
+		}
+		if !p.ValidFrom().After(ref) {
+			places = append(places, p)
+		}
+	}
+	if len(places) == 0 {
+		panic("laravelcf: reference date " + ref.String() + " is before " + earliest.String() + ", the earliest date a known birthplace is valid from")
+	}
+	place := f.Pick(places...)
 	gender := f.Pick(codicefiscale.Male, codicefiscale.Female)
-	from, to := faker.BirthDateRange(place, codicefiscale.Date(reference))
+	from, to := faker.BirthDateRange(place, ref)
+	// The core released before BirthDateRange stopped at 1900, the first date a
+	// two-digit year resolves to; do it here so either core gives the same range.
+	if first := (codicefiscale.Date{Year: 1900, Month: 1, Day: 1}); !ref.Before(first) && first.After(from) {
+		from = first
+	}
 	birthDate := f.DateBetween(date.Date(from), date.Date(to))
 
 	person := codicefiscale.Person{

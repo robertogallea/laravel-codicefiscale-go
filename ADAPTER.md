@@ -174,7 +174,7 @@ if err != nil {
 fmt.Println(tax.HasValidCheckCharacter())
 ```
 
-Birth dates fall in the last 100 years as of the faker's clock. `FakeCodiceFiscaleOn(fake, date)` pins the reference date, so the same seed gives the same code on any day:
+Birth dates fall in the last 100 years as of the faker's clock, and the birthplace is only among those already valid then. The reference date must not be before 1889-08-12 (the earliest birthplace, Torino): `FakeCodiceFiscaleOn` panics for an earlier one. `FakeCodiceFiscaleOn(fake, date)` pins the reference date, so the same seed gives the same code on any day:
 
 ```go
 // The same Faker seed gives the same codice fiscale.
