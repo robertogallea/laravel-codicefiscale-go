@@ -115,3 +115,60 @@ func TestCodiceFiscaleIsTheGeneratedCodeOfItsPerson(t *testing.T) {
 		}
 	}
 }
+
+func TestFakePeopleDrawNamesByGenderAndPlaceFromTheKnownOnes(t *testing.T) {
+	f := faker.NewSeeded(5, faker.WithReferenceDate(reference))
+	firstByGender := map[cf.Gender]map[string]bool{cf.Male: {}, cf.Female: {}}
+	last := map[string]bool{}
+	validFrom := map[cf.BirthPlaceCode]cf.Date{}
+	for _, p := range faker.KnownBirthPlaces() {
+		validFrom[p.Code()] = p.ValidFrom()
+	}
+	seenPlaces := map[cf.BirthPlaceCode]bool{}
+	for range 3000 {
+		p := f.Person()
+		firstByGender[p.Gender][p.FirstName] = true
+		last[p.LastName] = true
+		seenPlaces[p.BirthPlaceCode] = true
+		from, ok := validFrom[p.BirthPlaceCode]
+		if !ok || p.BirthDate.Before(from) {
+			t.Fatalf("%v: born before its place existed, or in an unknown place", p)
+		}
+	}
+	if len(seenPlaces) != 10 {
+		t.Errorf("only %d of the 10 places were drawn", len(seenPlaces))
+	}
+	for name := range firstByGender[cf.Male] {
+		if firstByGender[cf.Female][name] || last[name] {
+			t.Errorf("%s is drawn as more than one kind of name", name)
+		}
+	}
+	for name := range firstByGender[cf.Female] {
+		if last[name] {
+			t.Errorf("%s is both a first name and a last name", name)
+		}
+	}
+	if len(firstByGender[cf.Male]) == 0 || len(firstByGender[cf.Female]) == 0 {
+		t.Error("one gender was never drawn")
+	}
+}
+
+func TestFakeBirthDateIncludesTheReferenceDateEnd(t *testing.T) {
+	// Venezia's code exists from 1999-04-17: with that day as the reference,
+	// the only date its people can be born on is that day.
+	ref := cf.Date{Year: 1999, Month: 4, Day: 17}
+	f := faker.NewSeeded(9, faker.WithReferenceDate(ref))
+	venezia := 0
+	for range 2000 {
+		p := f.Person()
+		if p.BirthPlaceCode.String() == "L736" {
+			venezia++
+			if p.BirthDate != ref {
+				t.Fatalf("Venezia person born %v", p.BirthDate)
+			}
+		}
+	}
+	if venezia == 0 {
+		t.Fatal("no Venezia person drawn")
+	}
+}
