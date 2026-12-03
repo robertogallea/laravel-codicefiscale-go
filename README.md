@@ -15,6 +15,12 @@ Start with the adapter README if you use Laravel for Go, and with the core READM
 
 Behaviour matches PHP `robertogallea/laravel-codicefiscale` **3.3.0**, commit `a66afc919befbb6b8e5a038d39ee76759959687c`, the version recorded in the header of the golden corpus in `codicefiscale/testdata/golden/`. Every corpus case is asserted by the Go tests (ADR-0009); regenerating the corpus from PHP is the only way to change what parity means. The core is released independently of the Laravel for Go beta, so a framework change only forces an adapter release.
 
+### Compatibility
+
+| Adapter | Core | `go.laravel.com` | PHP version | PHP commit |
+|---|---|---|---|---|
+| `v0.1.x` | `codicefiscale/v0.1.x` | `v0.1.x` | 3.3.0 | `a66afc919befbb6b8e5a038d39ee76759959687c` |
+
 ### Differences from PHP
 
 - The core never reads a clock: `Parser`, `Validator` and `Matcher` take an explicit reference date. The adapter passes the framework clock's date.
@@ -32,6 +38,10 @@ The adapter is built against `go.laravel.com` **v0.1.1**, a beta, and needs Go 1
 ## Developing
 
 Run `go test ./...` in each module: `codicefiscale/`, `codicefiscale/internal/sqltest` and the repository root. A README code block that is not the body of an `Example` function fails the tests (`readme_test.go` in the core and the adapter), and so does one in the agent skill, `skills/using-laravel-codicefiscale/SKILL.md`. The golden corpus is exported from the PHP repo; never edit it by hand. See [`AGENTS.md`](AGENTS.md) for the conventions in full.
+
+## Releasing
+
+Release order: merge, tag and push `codicefiscale/vX.Y.Z`, wait for the module proxy, make the adapter's `go.mod` require that version, run the `GOWORK=off` check (the `adapter-gowork-off` CI job), tag `vX.Y.Z`, confirm on pkg.go.dev. The exact commands are in [`AGENTS.md`](AGENTS.md).
 
 ## License
 
