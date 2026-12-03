@@ -172,3 +172,63 @@ func TestFakeBirthDateIncludesTheReferenceDateEnd(t *testing.T) {
 		t.Fatal("no Venezia person drawn")
 	}
 }
+
+func TestReferenceBeforeSomePlacesStartedDrawsOnlyPlacesValidThen(t *testing.T) {
+	repo := cf.NewInMemoryBirthPlaceRepository(faker.KnownBirthPlaces())
+	for _, ref := range []cf.Date{{Year: 1950, Month: 1, Day: 1}, {Year: 1889, Month: 8, Day: 12}, {Year: 1999, Month: 4, Day: 16}} {
+		validator, err := cf.NewValidator(repo, cf.WithReferenceDate(ref))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := faker.NewSeeded(5, faker.WithReferenceDate(ref))
+		for range 500 {
+			p := f.Person()
+			if p.BirthDate.After(ref) {
+				t.Fatalf("ref %s: birth date %s after the reference", ref, p.BirthDate)
+			}
+			place, ok := repo.Find(p.BirthPlaceCode, ref)
+			if !ok || place.ValidFrom().After(ref) {
+				t.Fatalf("ref %s: place %s not valid on the reference date", ref, p.BirthPlaceCode)
+			}
+			c := f.CodiceFiscale()
+			if ref.Year < 1900 {
+				continue // no pre-1900 birth date parses back: see BirthDateRange
+			}
+			if res := validator.Validate(c.String()); !res.IsValid() {
+				t.Fatalf("ref %s: %s fails validation: %v", ref, c, res.Errors())
+			}
+		}
+	}
+}
+
+func TestReferenceBeforeEveryPlacePanicsWithAClearMessage(t *testing.T) {
+	defer func() {
+		want := "faker: reference date 1889-08-11 is before 1889-08-12, the earliest date a known birthplace is valid from"
+		if got := recover(); got != want {
+			t.Fatalf("panic = %v, want %q", got, want)
+		}
+	}()
+	faker.NewSeeded(1, faker.WithReferenceDate(cf.Date{Year: 1889, Month: 8, Day: 11})).Person()
+}
+
+func TestSeededOutputIsUnchangedFromReferencesWhereEveryPlaceIsValid(t *testing.T) {
+	cases := []struct {
+		ref  cf.Date
+		seed uint64
+		want string
+	}{
+		{cf.Date{Year: 2026, Month: 12, Day: 3}, 1, "LMBNTN95D10D969M BRNMTT16S02F205Y DLCRRT96A07D969H"},
+		{cf.Date{Year: 2026, Month: 12, Day: 3}, 7, "GRDLNZ63M11D969B CNTNDR73B26A662C CSTSLV76T48A944S"},
+		{cf.Date{Year: 2026, Month: 12, Day: 3}, 42, "GRDMTT99L20G273Q RZZMTT09H07L736J RZZSFN98L22A944S"},
+		{cf.Date{Year: 1999, Month: 4, Day: 17}, 1, "LMBNTN76B16D969Q BRNMTT98P13F205P DLCRRT76P02D969T"},
+		{cf.Date{Year: 1999, Month: 4, Day: 17}, 7, "GRDLNZ52T14D969D CNTNDR62B03A662P CSTSLV64R68A944K"},
+		{cf.Date{Year: 1999, Month: 4, Day: 17}, 42, "GRDMTT79P06G273X RZZMTT99D17L736U RZZSFN79P25A944W"},
+	}
+	for _, c := range cases {
+		f := faker.NewSeeded(c.seed, faker.WithReferenceDate(c.ref))
+		got := f.CodiceFiscale().String() + " " + f.CodiceFiscale().String() + " " + f.CodiceFiscale().String()
+		if got != c.want {
+			t.Errorf("ref %s seed %d: got %s, want %s", c.ref, c.seed, got, c.want)
+		}
+	}
+}
