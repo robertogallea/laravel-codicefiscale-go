@@ -42,7 +42,10 @@ func TestEveryFakeIsValidAndParsesBackToItsPerson(t *testing.T) {
 	f := faker.NewSeeded(1, faker.WithReferenceDate(reference))
 	for range 2000 {
 		p := f.Person()
-		c := faker.Encode(p)
+		c, err := cf.NewGenerator(nil).Generate(p)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if _, err := cf.Parse(c.String()); err != nil {
 			t.Fatalf("%v: not structurally valid: %v", p, err)
 		}
@@ -59,25 +62,6 @@ func TestEveryFakeIsValidAndParsesBackToItsPerson(t *testing.T) {
 		if parsed.Gender() != p.Gender || parsed.BirthPlaceCode() != p.BirthPlaceCode {
 			t.Fatalf("%v: %s parsed back to the wrong gender or place", p, c)
 		}
-	}
-}
-
-func TestEncodeKnownPerson(t *testing.T) {
-	code, _ := cf.ParseBirthPlaceCode("H501")
-	c := faker.Encode(faker.Person{
-		FirstName: "MARIO", LastName: "ROSSI",
-		BirthDate: cf.Date{Year: 1980, Month: 1, Day: 1}, BirthPlaceCode: code, Gender: cf.Male,
-	})
-	if c.String() != "RSSMRA80A01H501U" {
-		t.Fatalf("got %s", c)
-	}
-	// Short names are padded with X, a female day is offset by 40.
-	c = faker.Encode(faker.Person{
-		FirstName: "LI", LastName: "DE LUCA",
-		BirthDate: cf.Date{Year: 1999, Month: 12, Day: 31}, BirthPlaceCode: code, Gender: cf.Female,
-	})
-	if got := c.String()[:11]; got != "DLCLIX99T71" {
-		t.Fatalf("got %s", c)
 	}
 }
 
@@ -114,5 +98,20 @@ func TestBirthDatesStayInRange(t *testing.T) {
 	}
 	if from, _ := faker.BirthDateRange(torino, cf.Date{Year: 2000, Month: 2, Day: 29}); from != (cf.Date{Year: 1900, Month: 2, Day: 28}) {
 		t.Fatalf("leap day clamp: %v", from)
+	}
+}
+
+func TestCodiceFiscaleIsTheGeneratedCodeOfItsPerson(t *testing.T) {
+	g := cf.NewGenerator(nil)
+	a := faker.NewSeeded(3, faker.WithReferenceDate(reference))
+	b := faker.NewSeeded(3, faker.WithReferenceDate(reference))
+	for range 100 {
+		want, err := g.Generate(a.Person())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := b.CodiceFiscale(); got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
 	}
 }

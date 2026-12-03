@@ -40,7 +40,7 @@ type Validator struct {
 
 // NewValidator builds a Validator with its own Parser over repo; the options
 // are NewParser's, and so are its errors.
-func NewValidator(repo BirthPlaceRepository, opts ...ParserOption) (*Validator, error) {
+func NewValidator(repo BirthPlaceRepository, opts ...Option) (*Validator, error) {
 	p, err := NewParser(repo, opts...)
 	if err != nil {
 		return nil, err

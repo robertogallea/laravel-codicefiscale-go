@@ -8,6 +8,10 @@
 // character is computed, and the code parses back, against a repository that
 // holds the known birthplaces, to the person it was made from.
 //
+// The codici fiscali come from the core Generator, fed with a codicefiscale.Person
+// from Faker.Person, so the names are encoded exactly as the Generator encodes
+// any name.
+//
 // # Reproducibility
 //
 // A Faker draws only from the *rand.Rand it is given, so the same seed gives

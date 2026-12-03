@@ -163,31 +163,52 @@ func (p ParsedCodiceFiscale) BirthPlace() (place BirthPlace, ok bool) {
 	return p.birthPlace, p.birthPlace != nil
 }
 
-type parserConfig struct {
+type config struct {
 	referenceDate *Date
 	maxAge        int
 	resolver      BirthDateResolver
+	normalizer    NameNormalizer
 }
 
-// A ParserOption configures NewParser and NewValidator.
-type ParserOption func(*parserConfig)
+func newConfig(opts []Option) config {
+	cfg := config{maxAge: DefaultMaxAge, normalizer: ItalianNameNormalizer{}}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	return cfg
+}
+
+// An Option configures NewParser, NewValidator, NewGenerator and NewMatcher,
+// which share one option list so a caller can build all four from the same
+// options. An option a constructor has no use for is ignored: WithReferenceDate,
+// WithMaxAge and WithBirthDateResolver apply to parsing (and so to the Parser,
+// Validator and Matcher), WithNameNormalizer to the Generator and Matcher.
+type Option func(*config)
+
+// ParserOption is the former name of Option.
+type ParserOption = Option
 
 // WithReferenceDate sets the date the default resolver resolves the birth
 // year against. Pass today's date: the core never reads a clock.
-func WithReferenceDate(date Date) ParserOption {
-	return func(c *parserConfig) { c.referenceDate = &date }
+func WithReferenceDate(date Date) Option {
+	return func(c *config) { c.referenceDate = &date }
 }
 
 // WithMaxAge sets the default resolver's maximum age, in whole years
 // (default DefaultMaxAge).
-func WithMaxAge(years int) ParserOption {
-	return func(c *parserConfig) { c.maxAge = years }
+func WithMaxAge(years int) Option {
+	return func(c *config) { c.maxAge = years }
 }
 
 // WithBirthDateResolver replaces the default resolver; WithReferenceDate and
 // WithMaxAge are then ignored.
-func WithBirthDateResolver(r BirthDateResolver) ParserOption {
-	return func(c *parserConfig) { c.resolver = r }
+func WithBirthDateResolver(r BirthDateResolver) Option {
+	return func(c *config) { c.resolver = r }
+}
+
+// WithNameNormalizer replaces the default ItalianNameNormalizer.
+func WithNameNormalizer(n NameNormalizer) Option {
+	return func(c *config) { c.normalizer = n }
 }
 
 // A Parser decodes codici fiscali into birth date, gender and birthplace. It
@@ -200,11 +221,8 @@ type Parser struct {
 // NewParser builds a Parser over repo. It needs a reference date
 // (WithReferenceDate) or a resolver (WithBirthDateResolver), otherwise it
 // returns ErrNoBirthDateResolver.
-func NewParser(repo BirthPlaceRepository, opts ...ParserOption) (*Parser, error) {
-	cfg := parserConfig{maxAge: DefaultMaxAge}
-	for _, o := range opts {
-		o(&cfg)
-	}
+func NewParser(repo BirthPlaceRepository, opts ...Option) (*Parser, error) {
+	cfg := newConfig(opts)
 	resolver := cfg.resolver
 	if resolver == nil {
 		if cfg.referenceDate == nil {

@@ -2,12 +2,15 @@ package codicefiscale_test
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/robertogallea/laravel-codicefiscale-go/codicefiscale"
 )
@@ -233,9 +236,9 @@ func TestGoldenNameSearch(t *testing.T) {
 
 // parserOptionsFor are the options a parsing or validation case ran with: the
 // default resolver at the case's reference date and maximum age.
-func parserOptionsFor(t *testing.T, referenceDate string, maxAge int) []codicefiscale.ParserOption {
+func parserOptionsFor(t *testing.T, referenceDate string, maxAge int) []codicefiscale.Option {
 	t.Helper()
-	return []codicefiscale.ParserOption{
+	return []codicefiscale.Option{
 		codicefiscale.WithReferenceDate(mustDate(t, referenceDate)),
 		codicefiscale.WithMaxAge(maxAge),
 	}
@@ -365,14 +368,194 @@ func TestGoldenValidation(t *testing.T) {
 	}
 }
 
-// Guards against the corpus growing a section no harness runs. The sections
-// listed as pending belong to later tickets.
+// corpusDate reads a date as the corpus writes it. PHP's DateTimeImmutable
+// lets a day overflow its month (1995-04-31 is 1995-05-01); a Date cannot, so
+// that overflow is reproduced here, before the date reaches the API.
+func corpusDate(t *testing.T, s string) codicefiscale.Date {
+	t.Helper()
+	if d, err := codicefiscale.ParseDate(s); err == nil {
+		return d
+	}
+	var y, m, d int
+	if _, err := fmt.Sscanf(s, "%d-%d-%d", &y, &m, &d); err != nil {
+		t.Fatal(err)
+	}
+	n := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+	return codicefiscale.Date{Year: n.Year(), Month: n.Month(), Day: n.Day()}
+}
+
+func corpusGender(t *testing.T, s string) codicefiscale.Gender {
+	t.Helper()
+	switch s {
+	case "M":
+		return codicefiscale.Male
+	case "F":
+		return codicefiscale.Female
+	}
+	t.Fatalf("unknown gender %q", s)
+	return 0
+}
+
+// errorIdentifiers maps the corpus header's error_identifiers to the Go error
+// that stands for each (ADR-0009). A new identifier fails the test until it
+// is mapped.
+var errorIdentifiers = map[string]error{
+	"InvalidBirthPlaceCodeException": codicefiscale.ErrInvalidBirthPlaceCode,
+}
+
+func TestGoldenErrorIdentifiersAreAllMapped(t *testing.T) {
+	raw, err := os.ReadFile(testdataPath(t, "golden", "domain.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Header struct {
+			ErrorIdentifiers map[string]string `json:"error_identifiers"`
+		} `json:"header"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Header.ErrorIdentifiers) != len(errorIdentifiers) {
+		t.Fatalf("corpus has %d error identifiers, the harness maps %d", len(doc.Header.ErrorIdentifiers), len(errorIdentifiers))
+	}
+	for id := range doc.Header.ErrorIdentifiers {
+		if errorIdentifiers[id] == nil {
+			t.Errorf("error identifier %q is not mapped", id)
+		}
+	}
+}
+
+func TestGoldenGeneration(t *testing.T) {
+	type tc struct {
+		FirstName  string  `json:"first_name"`
+		LastName   string  `json:"last_name"`
+		BirthDate  string  `json:"birth_date"`
+		BirthPlace string  `json:"birth_place"`
+		Gender     string  `json:"gender"`
+		Code       *string `json:"code"`
+		Error      *string `json:"error"`
+	}
+	cases := domainSection[tc](t, "generation")
+	if len(cases) != 59 {
+		t.Fatalf("corpus has %d generation cases, want 59", len(cases))
+	}
+	g := codicefiscale.NewGenerator(loadFixtureDataset(t).Repository())
+	generated, rejected := 0, 0
+	for _, c := range cases {
+		label := fmt.Sprintf("%q %q born %s at %q", c.FirstName, c.LastName, c.BirthDate, c.BirthPlace)
+		got, err := g.GenerateFromParts(c.FirstName, c.LastName, corpusDate(t, c.BirthDate), corpusGender(t, c.Gender), c.BirthPlace)
+		switch {
+		case c.Code != nil && c.Error == nil:
+			if err != nil {
+				t.Errorf("%s: %v", label, err)
+			} else if got.String() != *c.Code {
+				t.Errorf("%s: %s, want %s", label, got, *c.Code)
+			}
+			generated++
+		case c.Code == nil && c.Error != nil:
+			want, ok := errorIdentifiers[*c.Error]
+			if !ok {
+				t.Errorf("%s: unmapped error identifier %q", label, *c.Error)
+				continue
+			}
+			var genErr *codicefiscale.GenerationError
+			var codeErr *codicefiscale.CodeError
+			if !errors.Is(err, want) || !errors.As(err, &genErr) || !errors.As(err, &codeErr) {
+				t.Errorf("%s: error %v does not match %v, *GenerationError and *CodeError", label, err, want)
+			}
+			rejected++
+		default:
+			t.Fatalf("%s: unexpected corpus case", label)
+		}
+	}
+	if generated != 53 || rejected != 6 {
+		t.Errorf("generated %d and rejected %d, want 53 and 6", generated, rejected)
+	}
+}
+
+func TestGoldenMatching(t *testing.T) {
+	type person struct {
+		FirstName  *string `json:"first_name"`
+		LastName   *string `json:"last_name"`
+		BirthDate  *string `json:"birth_date"`
+		BirthPlace *string `json:"birth_place"`
+		Gender     *string `json:"gender"`
+	}
+	type tc struct {
+		Input         string   `json:"input"`
+		ReferenceDate string   `json:"reference_date"`
+		Person        person   `json:"person"`
+		Matches       bool     `json:"matches"`
+		Matched       []string `json:"matched"`
+		Mismatched    []string `json:"mismatched"`
+		Skipped       []string `json:"skipped"`
+	}
+	repo := loadFixtureDataset(t).Repository()
+	cases := domainSection[tc](t, "matching")
+	if len(cases) != 36 {
+		t.Fatalf("corpus has %d matching cases, want 36", len(cases))
+	}
+	names := func(fields []codicefiscale.PersonField) []string {
+		out := []string{}
+		for _, f := range fields {
+			out = append(out, string(f))
+		}
+		return out
+	}
+	for _, c := range cases {
+		label := fmt.Sprintf("%s %+v", c.Input, c.Person)
+		cf, err := codicefiscale.Parse(c.Input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p codicefiscale.PartialPerson
+		if v := c.Person.FirstName; v != nil {
+			p = p.WithFirstName(*v)
+		}
+		if v := c.Person.LastName; v != nil {
+			p = p.WithLastName(*v)
+		}
+		if v := c.Person.BirthDate; v != nil {
+			p = p.WithBirthDate(corpusDate(t, *v))
+		}
+		if v := c.Person.BirthPlace; v != nil {
+			p = p.WithBirthPlaceCode(mustCode(t, *v))
+		}
+		if v := c.Person.Gender; v != nil {
+			p = p.WithGender(corpusGender(t, *v))
+		}
+		m, err := codicefiscale.NewMatcher(repo, codicefiscale.WithReferenceDate(mustDate(t, c.ReferenceDate)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res := m.Match(cf, p)
+		for what, pair := range map[string][2][]string{
+			"matched":    {names(res.Matched()), c.Matched},
+			"mismatched": {names(res.Mismatched()), c.Mismatched},
+			"skipped":    {names(res.Skipped()), c.Skipped},
+		} {
+			if !slices.Equal(pair[0], pair[1]) {
+				t.Errorf("%s, %s: %v, want %v", what, label, pair[0], pair[1])
+			}
+		}
+		if res.Matches() != c.Matches {
+			t.Errorf("matches, %s: %v, want %v", label, res.Matches(), c.Matches)
+		}
+	}
+}
+
+// Guards against the corpus growing a section no harness runs.
 func TestEveryDomainGoldenSectionIsAccountedFor(t *testing.T) {
-	run := []string{"dataset", "birthplaces", "name_search", "parsing", "validation"}
-	pending := []string{"generation", "matching"}
+	run := []string{"dataset", "birthplaces", "name_search", "parsing", "validation", "generation", "matching"}
 	for name := range loadDomainCorpus(t).Sections {
-		if !slices.Contains(run, name) && !slices.Contains(pending, name) {
+		if !slices.Contains(run, name) {
 			t.Errorf("section %q has no test", name)
+		}
+	}
+	for _, name := range run {
+		if _, ok := loadDomainCorpus(t).Sections[name]; !ok {
+			t.Errorf("section %q is run but absent from the corpus", name)
 		}
 	}
 }
