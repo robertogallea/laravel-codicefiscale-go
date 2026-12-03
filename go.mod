@@ -3,7 +3,7 @@ module github.com/robertogallea/laravel-codicefiscale-go
 go 1.27
 
 require (
-	github.com/robertogallea/laravel-codicefiscale-go/codicefiscale v0.1.0
+	github.com/robertogallea/laravel-codicefiscale-go/codicefiscale v0.1.1
 	go.laravel.com v0.1.1
 )
 
