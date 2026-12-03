@@ -18,6 +18,7 @@ Guidance for AI coding agents working in this repository.
   - `~/go/bin/staticcheck ./...`
   - `go test -race ./...`
   - core only: `GOTOOLCHAIN=go1.23.0 go build ./...`, `GOOS=wasip1 GOARCH=wasm go build ./...` and `GOOS=js GOARCH=wasm go build ./...`
+- The core's `database/sql` round-trip test lives in the separate test-only module `codicefiscale/internal/sqltest`, because its driver, `modernc.org/sqlite`, needs a newer Go than the core's 1.23 floor. It is in `go.work`, so it only builds in workspace mode and has no `require` of the core; that module is the only place the driver appears, so `GOWORK=off go list -m all` in `codicefiscale/` lists the core alone, and `go list -m all` with the workspace lists the driver. Run the same gates there as for the other modules.
 - Laravel for Go (`go.laravel.com`) is a beta: read its source and bundled `docs/*.md` from the module cache (`$(go env GOMODCACHE)/go.laravel.com@<version>/`) rather than trusting memory.
 - Read `CONTEXT.md` and the relevant `docs/adr/*.md` before making domain-level changes; see `docs/agents/domain.md` for the consumer rules. Use the glossary's terms exactly.
 - The glossary is shared by the PHP, Rust and Go packages. A change to a term is made in all three `CONTEXT.md` files. This is a rule for maintainers, not enforced by CI.

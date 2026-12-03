@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [codicefiscale, .]
+        module: [codicefiscale, codicefiscale/internal/sqltest, .]
     defaults:
       run:
         working-directory: ${{ matrix.module }}
@@ -42,6 +42,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: 1.23.x
+      - name: Core has no requirements
+        run: test "$(GOWORK=off go list -m all | wc -l)" = 1
       - name: Build at the Go floor
         run: GOWORK=off go build ./...
       - name: Build for wasip1/wasm
