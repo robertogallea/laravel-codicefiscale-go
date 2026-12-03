@@ -9,7 +9,22 @@
 // CODICEFISCALE_MAX_AGE, CODICEFISCALE_LOCALE, CODICEFISCALE_RELOAD_INTERVAL,
 // CODICEFISCALE_RETRY_DELAY_MS and the CODICEFISCALE_SOURCE_* URLs), loads the
 // birthplace dataset at boot, and offers the validation rule [CodiceFiscale].
-// It has no migrations and opens no database connection.
+// It has no migrations and opens no database connection, and it imports no
+// database driver: the app picks its own (go.laravel.com/db/sqlite, ...).
+//
+// To store a codice fiscale, declare a model field of the core type; the
+// package adds no column type. [codicefiscale.CodiceFiscale] is strict (an
+// invalid stored value fails to load, NULL is an error), a pointer to it is a
+// nullable column, and [codicefiscale.Lenient] reads an invalid or NULL value
+// as not valid and never fails the row. All store the normalized form PHP
+// stores.
+//
+//	type Person struct {
+//		ID      int64
+//		Tax    codicefiscale.CodiceFiscale
+//		Spouse  *codicefiscale.CodiceFiscale
+//		Legacy  codicefiscale.Lenient
+//	}
 //
 // The command codice-fiscale:update-places downloads the sources and rebuilds
 // the dataset; the package never schedules it. A tick ([ReloadTick]) notices
