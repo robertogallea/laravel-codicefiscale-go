@@ -1,39 +1,24 @@
-// Package laravelcf integrates the codicefiscale core with Laravel for Go.
+// Package laravelcf integrates the codicefiscale core with Laravel for Go: env
+// config, the validation rule [CodiceFiscale], the matching rules [Matches],
+// the codice-fiscale:update-places and codice-fiscale:install-skill commands,
+// dataset reload and [FakeCodiceFiscale].
 //
 // Add the package to Packages in bootstrap/app.go; the framework has no
 // auto-discovery:
 //
 //	Packages: []laravel.Package{laravelcf.New()},
 //
-// It reads its settings from the environment (CODICEFISCALE_DATASET_PATH,
-// CODICEFISCALE_MAX_AGE, CODICEFISCALE_LOCALE, CODICEFISCALE_RELOAD_INTERVAL,
-// CODICEFISCALE_RETRY_DELAY_MS and the CODICEFISCALE_SOURCE_* URLs), loads the
-// birthplace dataset at boot, and offers the validation rule [CodiceFiscale].
-// It has no migrations and opens no database connection, and it imports no
-// database driver: the app picks its own (go.laravel.com/db/sqlite, ...).
+// The package never touches the app's database and imports no database driver.
+// To store a codice fiscale, use [codicefiscale.CodiceFiscale] (or
+// [codicefiscale.Lenient]) as a model field. Without a dataset file the
+// application still boots and logs a warning, and every codice fiscale then
+// fails with unknown_birth_place until codice-fiscale:update-places has built
+// it; the package never schedules that command.
 //
-// To store a codice fiscale, declare a model field of the core type; the
-// package adds no column type. [codicefiscale.CodiceFiscale] is strict (an
-// invalid stored value fails to load, NULL is an error), a pointer to it is a
-// nullable column, and [codicefiscale.Lenient] reads an invalid or NULL value
-// as not valid and never fails the row. All store the normalized form PHP
-// stores.
-//
-//	type Person struct {
-//		ID      int64
-//		Tax    codicefiscale.CodiceFiscale
-//		Spouse  *codicefiscale.CodiceFiscale
-//		Legacy  codicefiscale.Lenient
-//	}
-//
-// The command codice-fiscale:update-places downloads the sources and rebuilds
-// the dataset; the package never schedules it. A tick ([ReloadTick]) notices
-// a replaced dataset file and swaps in a freshly loaded repository, so a
-// running server picks up new data without a restart.
-//
-// Without a dataset file the application still boots and logs a warning, and
-// every codice fiscale then fails with unknown_birth_place, as in the PHP
-// package.
+// The setup, settings, rules, messages and commands are documented, with
+// examples that go test checks, in ADAPTER.md at
+// https://github.com/robertogallea/laravel-codicefiscale-go/blob/main/ADAPTER.md.
+// Domain terms are defined in CONTEXT.md in the same repository.
 package laravelcf
 
 import (
@@ -245,7 +230,7 @@ func (p *Package) Register(app *laravel.Registrar) error {
 	}
 
 	app.Services(p)
-	app.Commands(&UpdatePlaces{})
+	app.Commands(&UpdatePlaces{}, &InstallSkill{})
 	if cfg.ReloadInterval > 0 {
 		app.Ticks(laravel.Tick{Name: ReloadTick, Every: cfg.ReloadInterval, Run: p.reloadIfChanged})
 	}

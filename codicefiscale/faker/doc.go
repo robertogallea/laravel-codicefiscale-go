@@ -18,4 +18,7 @@
 // the same sequence, provided the reference date is the same. By default the
 // reference date is today (UTC), so values are stable within a day; pin it
 // with WithReferenceDate for values that never change.
+//
+// The core README has an example, which go test checks:
+// https://github.com/robertogallea/laravel-codicefiscale-go/blob/main/codicefiscale/README.md#fake-data.
 package faker
